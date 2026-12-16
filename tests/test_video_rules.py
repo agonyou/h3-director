@@ -43,6 +43,13 @@ class ClipRules(Sandbox):
         r = by_id(vr.clip_rules(self.src(make_video("nearly", L + 0.125))))
         self.assertEqual(r["v.length"]["verdict"], "yes")
 
+    def test_chained_clip_goes_by_the_frames_it_was_built_with(self):
+        # 5 s is 124 frames as a single take, but 141 in a chain: the run remembers which
+        src = self.src(make_video("chained", L), seconds=5)
+        self.assertEqual(by_id(vr.clip_rules(src))["v.length"]["status"], "open")
+        src["run"] = {**src["run"], "values": {**(src["run"].get("values") or {}), "frames": 141}}
+        self.assertEqual(by_id(vr.clip_rules(src))["v.length"]["verdict"], "yes")
+
     def test_wrong_size(self):
         r = by_id(vr.clip_rules(self.src(make_video("big", L, size=(864, 480)))))
         self.assertEqual(r["v.size"]["status"], "open")
@@ -166,6 +173,17 @@ class FilmRules(Sandbox):
         shutil.copyfile(make_video("good", L), cr.RUNS / film["id"] / film["outputs"][0])   # one clip's worth
         r = by_id(vr.film_rules(film, self.srcs(film)))
         self.assertEqual(r["f.length"]["status"], "open")
+
+    def test_chained_film_counts_each_overlap_once(self):
+        # a chained film's clips overlap (22 frames at a head, 17 at a tail), so the film is shorter than their sum
+        film = self.film([make_video("good", L), make_video("good", L)])
+        film["chain"] = "chain/folder"
+        kept = sum(k for _, k in cr.chain_cuts([141, 141])) / 24
+        import shutil
+        shutil.copyfile(make_video("joined", kept), cr.RUNS / film["id"] / film["outputs"][0])
+        r = by_id(vr.film_rules(film, self.srcs(film)))
+        self.assertEqual(r["f.length"]["verdict"], "yes", r["f.length"])
+        self.assertIn("overlap", r["f.length"]["want"])
 
     def test_black_gap_at_a_join(self):
         a = make_video("endblack", L, segments=[("move", L - 0.6), ("black", 0.6)])

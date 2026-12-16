@@ -151,7 +151,9 @@ def clip_rules(src):
     """The rules for one take or film clip (src from comfy_runner.source_of)."""
     import fidelity
     video, rid = src.get("video"), src["run"]["id"]
-    secs = director.snap_length(src["seconds"]) / director.FPS
+    # a chained film clip is longer than the same seconds as a single take: go by the frames the run was built with
+    frames = (src["run"].get("values") or {}).get("frames") or director.snap_length(src["seconds"])
+    secs = frames / director.FPS
     w, h = SIZES.get(src.get("size") or "preview", SIZES["preview"])
     info = probe(video)
     out = [_rule("v.file", "The video file plays", info["ok"], info["error"] or "")]
@@ -288,7 +290,11 @@ def film_rules(rec, srcs):
         return out
     clips = [probe(s["video"]) for s in srcs]
     total = sum(c["duration"] or 0 for c in clips)
-    out.append(_rule("f.length", f"The film is as long as its clips together ({total:.1f} s, ±{FILM_TOLERANCE} s)",
+    how = "its clips together"
+    if rec.get("chain"):            # a chained film's clips overlap, and the join plays each overlap once
+        total = sum(kept for _, kept in cr.chain_cuts([round((c["duration"] or 0) * director.FPS) for c in clips])) / director.FPS
+        how = "its clips joined, each overlap playing once"
+    out.append(_rule("f.length", f"The film is as long as {how} ({total:.1f} s, ±{FILM_TOLERANCE} s)",
                      abs(info["duration"] - total) <= FILM_TOLERANCE, f"The film is {info['duration']:.1f} s long.", got=f"{info['duration']:.1f} s."))
     w, h = SIZES.get(rec.get("values", {}).get("size") or "preview", SIZES["preview"])
     out.append(_rule("f.size", f"The film is {w}×{h} at {director.FPS} frames a second",

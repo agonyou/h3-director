@@ -803,7 +803,7 @@ const api = async (path, body) => {
 // ---------------------------------------------------------------- who is using this device
 let WHO = localStorage.getItem('who') || '', WHO_LOCKED = [];
 // Pictures and videos are loaded by the browser itself, without the page's headers: a cookie tells the PC whose they are.
-function whoCookie() { const put = (k, v) => document.cookie = `=; path=/; max-age=31536000; SameSite=Lax`;
+function whoCookie() { const put = (k, v) => document.cookie = `${k}=${encodeURIComponent(v)}; path=/; max-age=31536000; SameSite=Lax`;
   put('dwho', WHO); put('dkey', localStorage.getItem('key:' + WHO.toLowerCase()) || ''); }
 whoCookie();
 const whoIsLocked = n => WHO_LOCKED.some(x => x.toLowerCase() === n.toLowerCase());
@@ -2307,7 +2307,8 @@ function drawRuns() {
       try { addRef({ path:p, kind:'image', name:b.dataset.o }); b.textContent = 'Added to references'; }
       catch (e) { b.textContent = e.message; }
     });
-    $$('#runs .acts > [data-again]').forEach(b => b.onclick = () => {     // not the checks' own "Check again" const r = RUNS.find(x => x.id === b.dataset.again), d = r.director;
+    $$('#runs .acts > [data-again]:not([data-fcheck])').forEach(b => b.onclick = () => {     // not the checks' own "Check again"
+      const r = RUNS.find(x => x.id === b.dataset.again), d = r.director;
       if (r.kind === 'still') return makeStill({ ...r.still, from:'prompt', seed:'random', count:1 }, $('#renderMsg'));
       r.kind === 'film' ? renderFilm({ ...d, seed:'random' }) : render({ ...d, seed:'random', takes:1 }); });
   }
