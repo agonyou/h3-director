@@ -1,0 +1,5 @@
+# Tells ComfyUI to load the node packs in this folder's custom_nodes/.
+# Put the full path of this folder in base_path (forward slashes).
+h3_director:
+    base_path: C:/path/to/h3-director
+    custom_nodes: custom_nodes

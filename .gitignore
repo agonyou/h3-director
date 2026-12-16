@@ -1,0 +1,20 @@
+# Everything a person makes or this PC decides stays out of the repository.
+runs/
+uploads/
+drafts/
+logs/
+finished/
+reference_clips/
+experiments/
+saved_prompts/
+backups/
+custom_nodes/
+workflows/api/
+settings.json
+updates.json
+assets.json
+.director_password
+start_director.bat
+tests/.tmp/
+__pycache__/
+*.pyc
