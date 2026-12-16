@@ -4,6 +4,24 @@ A web page that sits in front of ComfyUI and the MiniMax H3 reference-to-video m
 videos or sounds, say what should happen in a sentence or two, and it writes the prompt, renders the clip, checks
 the result against the prompt and helps you fix what went wrong. Everything runs on your own PC.
 
+## Demo
+
+![A corgi and a small robot make pancakes in a cabin kitchen: a three-clip film](docs/pancake_morning.gif)
+
+This 14-second film came from one sentence and three reference pictures: three chained clips, 7.5 minutes to
+render at 864×480 on an RTX 4070 Ti (12 GB). The pictures were generated in the app too.
+[The film with sound](docs/pancake_morning_film.mp4) ·
+[A 43-second tour: the film, then how it was made](docs/h3_director_demo.mp4)
+
+| | |
+|---|---|
+| ![The plan](docs/plan.png) **One sentence in, a clip plan out.** A local model wrote these three clips in 28 seconds. | ![The queue](docs/rendering.png) **Clips render as one chain**, in a queue shared by everyone on your network. |
+| ![The fidelity report](docs/check.png) **It checks its own work.** Here it caught the dog's legs melting into the counter. | ![Reference Studio](docs/studio.png) **Reference Studio**: new views, faces, clothes and places for a reference. |
+
+![Options](docs/options.png)
+
+**Options**: a model per kind of work, and updates that run a test render and roll back if it fails.
+
 ## What it does
 
 - **Video clip**: one shot of up to 15 seconds from your references and an idea.
