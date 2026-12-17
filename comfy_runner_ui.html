@@ -461,7 +461,8 @@
   <h3 style="margin:18px 0 4px; font-size:15px">Updates</h3>
   <p class="dim small" style="margin:0 0 8px">Checked once a day: ComfyUI, the node packs and the language models, against where they came from. The check only looks. <b>Update now</b> takes the new version, runs the test set, and goes straight back to the version before if a test fails.</p>
   <div id="pcUpdates" class="small"></div>
-  <div style="display:flex; justify-content:space-between; gap:8px; margin-top:14px"><button type="button" class="btn3" id="pcCheck">Check now</button><span style="flex:1"></span><button type="button" class="btn3" id="pcTour">Show the walkthrough</button><button type="button" class="btn2" id="pcClose">Close</button></div>
+  <div id="pcExMsg" class="small" style="margin-top:10px" aria-live="polite"></div>
+  <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-top:14px"><button type="button" class="btn3" id="pcCheck">Check now</button><span style="flex:1"></span><button type="button" class="btn3" id="pcExample" title="Three generated pictures and a written three-clip film, ready to render. Your current draft is kept under Earlier drafts.">Load the example</button><button type="button" class="btn3" id="pcTour">Show the walkthrough</button><button type="button" class="btn2" id="pcClose">Close</button></div>
 </dialog>
 <dialog id="newDlg" aria-labelledby="new-h">
   <h2 id="new-h">Start new</h2>
@@ -2764,7 +2765,21 @@ const TOUR = [
     text:() => 'The queue shows what is rendering and what waits. Finished takes get a player, and from there you can fix, iterate or download.' },
   { at:() => $('#pcBtn'), title:'Options',
     text:() => 'Which language model does which job, and updates for ComfyUI, the nodes and the models. You can also start this walkthrough again from there.' },
+  { at:() => $('#refsCol'), title:'Or start from an example', act:'Load the example',
+    text:() => 'Nothing of your own at hand? The example puts three generated pictures and a written three-clip film here. Render it at Preview size to see a first result. It is also under Options.' },
 ];
+// The packaged example (examples/ on the PC): its pictures become this person's uploads and its plan the draft.
+// What was in the draft before is kept under Earlier drafts, as with Start new.
+async function loadExample(say) {
+  try {
+    if (!WHO) throw new Error('Pick your name first (top right), then load the example.');
+    if (pushTimer) { clearTimeout(pushTimer); await pushDraft(); }
+    say('Loading the example…');
+    const r = await api('/api/director/example', {});
+    await startNew({ ...BLANK(), ...r.draft }, `Example loaded: ${r.title}`);
+    say(''); return true;
+  } catch (e) { say(e.message, true); return false; }
+}
 const shown = el => !!el && el.getClientRects().length > 0;
 let tourAt = -1, tourEls = null;
 function tourBuild() {
@@ -2801,6 +2816,8 @@ function tourShow() {
   tourEls.bubble.innerHTML = `<div class="dim small">Step ${i + 1} of ${n.length}</div>
     <div style="font:600 17px 'Space Grotesk', sans-serif; margin:2px 0 6px">${esc(s.title)}</div>
     <div style="font-size:14px; line-height:1.5">${esc(s.text())}</div>
+    ${s.act ? `<div style="margin-top:10px"><button type="button" class="btn2" data-tour="act">${esc(s.act)}</button>
+      <div class="small" data-tour="msg" style="margin-top:6px" aria-live="polite"></div></div>` : ''}
     <div style="display:flex; align-items:center; gap:8px; margin-top:12px">
       <button type="button" class="btn3" data-tour="skip">Skip</button><span style="flex:1"></span>
       ${i ? '<button type="button" class="btn2" data-tour="back">Back</button>' : ''}
@@ -2808,6 +2825,13 @@ function tourShow() {
   tourEls.bubble.querySelector('[data-tour=skip]').onclick = tourEnd;
   tourEls.bubble.querySelector('[data-tour=next]').onclick = () => tourGo(1);
   const back = tourEls.bubble.querySelector('[data-tour=back]'); if (back) back.onclick = () => tourGo(-1);
+  const act = tourEls.bubble.querySelector('[data-tour=act]');
+  if (act) act.onclick = async () => {
+    const msg = tourEls.bubble.querySelector('[data-tour=msg]');
+    act.disabled = true;
+    const ok = await loadExample((t, bad) => { if (msg.isConnected) { msg.textContent = t; msg.className = bad ? 'small err' : 'small'; tourPlace(); } });
+    if (ok) tourEnd(); else act.disabled = false;
+  };
   el.scrollIntoView({ block:'nearest', inline:'nearest' });
   tourPlace();
   tourEls.bubble.querySelector('[data-tour=next]').focus({ preventScroll:true });
@@ -2839,6 +2863,10 @@ addEventListener('keydown', e => {
   else if (e.key === 'ArrowLeft') tourGo(-1);
 });
 $('#pcTour').onclick = tourStart;
+$('#pcExample').onclick = async () => {
+  const msg = $('#pcExMsg');
+  if (await loadExample((t, bad) => { msg.textContent = t; msg.className = bad ? 'small err' : 'small'; })) $('#pcDlg').close();
+};
 (function firstVisit() {                  // once per browser, as soon as no dialog (pick your name) is in the way
   let seen = 'seen';
   try { seen = localStorage.getItem('tour'); } catch {}

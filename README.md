@@ -36,7 +36,7 @@ render at 864×480 on an RTX 4070 Ti (12 GB). The pictures were generated in the
 - **A shared queue**: several people on your network can use it; each has their own drafts, references and runs.
 - **Updates**: a daily check of ComfyUI, the node packs and the models, with Update now, a test set after each
   update, and Roll back.
-- **A walkthrough** on the first visit.
+- **A walkthrough** on the first visit, ending with **Load the example**: three generated pictures and a written three-clip film ("Pancake morning", the one in the demo above), ready to render. It is also under Options.
 
 ## What you need
 

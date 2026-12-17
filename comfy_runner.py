@@ -605,6 +605,44 @@ def same_upload(body):
     return None
 
 
+def keep_upload(body, name, who):
+    """Put a file in uploads/ as this person's: (where it is, whether it was already there). The same bytes again
+    reuse the file, unless it is someone else's: then this person gets their own copy."""
+    import director
+    dst = same_upload(body)
+    if dst is not None and not privacy.can_see(dst, who):
+        dst = None
+    again = dst is not None
+    if dst is None:
+        UPLOADS.mkdir(parents=True, exist_ok=True)
+        dst = UPLOADS / f"{time.strftime('%Y%m%d-%H%M%S')}_{name}"
+        dst.write_bytes(body)
+    if director.kind_of(dst) and refstudio.assets.key(dst) not in refstudio.assets.load():
+        # whose it is, from the start: other people never see it, and all of this person's devices do
+        refstudio.assets.update(dst, owner=who, kind=director.kind_of(dst))
+    return dst, again
+
+
+EXAMPLES = ROOT / "examples"
+
+
+def load_example(name, who):
+    """A packaged example (examples/<name>/plan.json and its pictures) as a draft for this person: the pictures
+    become their uploads, and the plan's file names become those paths. The first render is then one click away."""
+    folder = EXAMPLES / pathlib.Path(name or "pancake_morning").name
+    if not (folder / "plan.json").is_file():
+        raise ValueError("This copy has no example to load")
+    plan = json.loads((folder / "plan.json").read_text(encoding="utf8"))
+    draft, at = plan["draft"], {}
+    for r in draft["refs"]:
+        file = pathlib.Path(r["path"]).name
+        at[r["path"]] = rel_path(keep_upload((folder / file).read_bytes(), file, who)[0])
+        r["path"] = at[r["path"]]
+    for clip in (draft.get("film") or {}).get("clips") or []:
+        clip["refs"] = [at.get(p, p) for p in clip.get("refs") or []]
+    return {"title": plan.get("title", ""), "draft": draft}
+
+
 def abs_refs(refs):
     return [{**r, "path": str(live_path(ROOT / r["path"] if not pathlib.Path(r["path"]).is_absolute() else r["path"]))}
             for r in refs]
@@ -2389,16 +2427,7 @@ autocomplete="current-password" autofocus required><button>Log in</button>{MSG}<
                     name = re.sub(r"[^\w.\- ]", "_", pathlib.Path(q.get("name", "upload.bin")).name)[:120]
                     if len(body) < n or not body:        # a phone on a weak signal: the connection ended mid-file
                         raise ValueError(f"Only {len(body) // 1024} KB of {n // 1024} KB of {name} arrived. Try again.")
-                    dst = same_upload(body)               # the same file again: reuse it, and what is known about it
-                    if dst is not None and not privacy.can_see(dst, self.who()):
-                        dst = None                        # someone else has the same file: this person gets their own copy
-                    again = dst is not None
-                    if dst is None:
-                        dst = UPLOADS / f"{time.strftime('%Y%m%d-%H%M%S')}_{name}"
-                        dst.write_bytes(body)
-                    if director.kind_of(dst) and refstudio.assets.key(dst) not in refstudio.assets.load():
-                        # whose it is, from the start: other people never see it, and all of this person's devices do
-                        refstudio.assets.update(dst, owner=self.who(), kind=director.kind_of(dst))
+                    dst, again = keep_upload(body, name, self.who())   # the same file again: reused, with what is known about it
                     note(f"upload  {name}  {len(body) // 1024} KB  {self.who() or '-'}{' (tunnel)' if self.remote() else ''}  "
                          f"{'already here as' if again else 'saved as'} {dst.name}  kind={director.kind_of(dst) or 'unknown'}")
                     return self.send(200, {"path": str(dst.relative_to(ROOT)).replace("\\", "/"),
@@ -2420,6 +2449,12 @@ autocomplete="current-password" autofocus required><button>Log in</button>{MSG}<
                     key = privacy.set_pin(self.who(), data.get("pin", ""))
                     note(f"passcode {'set' if key else 'removed'} for {self.who()}")
                     return self.send(200, {"key": key})
+                if u.path == "/api/director/example":       # the packaged example, as this person's own pictures and plan
+                    if not self.who():
+                        raise ValueError("Pick your name first" if not self.claimed() else "Type your passcode first")
+                    got = load_example(data.get("name", ""), self.who())
+                    note(f"example  {got['title']}  for {self.who()}")
+                    return self.send(200, got)
                 if u.path == "/api/director/link":
                     dst = director.fetch_url(data["url"])
                     return self.send(200, {"path": str(dst.relative_to(ROOT)).replace("\\", "/"),

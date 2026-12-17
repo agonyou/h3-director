@@ -1,0 +1,83 @@
+{
+ "title": "Pancake morning",
+ "about": "A three-clip film with two characters and one place. The pictures were generated for this example.",
+ "draft": {
+  "refs": [
+   {
+    "path": "biscuit.png",
+    "kind": "image",
+    "name": "biscuit.png",
+    "role": "Biscuit the corgi",
+    "labels": "Biscuit, corgi, dog, front view",
+    "looks": "A Corgi dog with short, fluffy fur that is a mix of golden tan and white. It has an alert, happy expression. Around its neck, it wears a bright red bandana patterned with small white dots."
+   },
+   {
+    "path": "pip.png",
+    "kind": "image",
+    "name": "pip.png",
+    "role": "Pip the robot",
+    "labels": "Pip, robot, front view",
+    "looks": "A small, spherical robot with a smooth, teal/mint green body. It stands on small wheels and features two articulated arms. Its face consists of a large, single yellow eye set within a black circular housing."
+   },
+   {
+    "path": "cabin_kitchen.png",
+    "kind": "image",
+    "name": "cabin_kitchen.png",
+    "role": "The cabin kitchen",
+    "labels": "place, cabin kitchen, wide view",
+    "looks": "A rustic cabin kitchen interior bathed in warm morning light streaming through a large window. The room features dark stained wood cabinetry, wooden appliances (stove/oven), and a sturdy wooden dining table. The overall mood is cozy and domestic."
+   }
+  ],
+  "idea": "Biscuit the corgi and Pip the little robot make pancakes in the cabin kitchen at sunrise. Pip flips a pancake too high, Biscuit jumps and catches it, and they share it at the table.",
+  "sections": {},
+  "edited": [],
+  "size": "preview",
+  "seconds": 5.9,
+  "takes": 1,
+  "seed": "random",
+  "name": "Pancake morning",
+  "pmode": "scenes",
+  "maxClip": 6,
+  "film": {
+   "shared": {
+    "subjects": "<Subject 1> is a Corgi dog with short, fluffy fur that is a mix of golden tan and white. It has an alert, happy expression, and wears a red bandana, whose appearance comes from <Picture 1>.\n<Subject 2> is a small, spherical robot with a smooth, teal/mint green body and large yellow eye, whose appearance comes from <Picture 2>.\n<Subject 3> is the setting: a rustic cabin kitchen interior bathed in warm morning light, featuring dark wood cabinets and a wooden table, whose appearance comes from <Picture 3>.",
+    "music": "Cheerful, whimsical ukulele music with a gentle rhythm."
+   },
+   "clips": [
+    {
+     "title": "Making the perfect pancakes",
+     "seconds": 5,
+     "sections": {
+      "summary": "[reference generation] Pip carefully cooks pancakes on a griddle in the cabin kitchen while Biscuit watches eagerly.",
+      "keep": "<Subject 1> (appears in [Shot 1]): fully_preserved - keep the dog's look exactly as in <Picture 1>. Take only the look from <Picture 1>, not that photo's background, floor or furniture.\n<Subject 2> (appears in [Shot 1]): fully_preserved - keep the robot's look exactly as in <Picture 2>. Take only the look from <Picture 2>, not that photo's background, floor or furniture.\n<Subject 3> (the setting, in every shot): partially_preserved - keep the place as in <Picture 3>.",
+      "shot": "The target video is photorealistic, cinematic, warm.\n[Shot 1] At 00:00.000, A medium shot shows <Subject 2> operating a griddle on the stove in <Subject 3>. <Subject 1> sits nearby at the table, watching with interest.",
+      "sound": "Sizzling sound of pancakes. <Subject 2> says: <d>[Beep boop! Breakfast time!]</d>"
+     },
+     "refs": ["biscuit.png", "pip.png", "cabin_kitchen.png"]
+    },
+    {
+     "title": "The flying breakfast catch",
+     "seconds": 6,
+     "sections": {
+      "summary": "[reference generation] Pip flips a pancake too high into the air, and Biscuit leaps up to catch it mid-air.",
+      "keep": "<Subject 1> (appears in [Shot 1] and [Shot 2]): fully_preserved - keep the dog's look exactly as in <Picture 1>. Take only the look from <Picture 1>, not that photo's background, floor or furniture.\n<Subject 2> (appears in [Shot 1]): fully_preserved - keep the robot's look exactly as in <Picture 2>. Take only the look from <Picture 2>, not that photo's background, floor or furniture.\n<Subject 3> (the setting, in every shot): partially_preserved - keep the place as in <Picture 3>.",
+      "shot": "The target video is photorealistic, cinematic, dynamic.\n[Shot 1] At 00:00.000, A close-up shot focuses on a pancake being flipped high into the air by <Subject 2>. The camera tracks the arc of the flying food.\n[Shot 2] At 00:03.000, the camera cuts to a low angle tracking shot of <Subject 1> leaping dramatically in mid-air toward the falling pancake.",
+      "sound": ""
+     },
+     "refs": ["biscuit.png", "pip.png", "cabin_kitchen.png"]
+    },
+    {
+     "title": "Sharing breakfast together",
+     "seconds": 5,
+     "sections": {
+      "summary": "[reference generation] Biscuit and Pip sit at the wooden table, happily sharing the stack of pancakes.",
+      "keep": "<Subject 1> (appears in [Shot 1]): fully_preserved - keep the dog's look exactly as in <Picture 1>. Take only the look from <Picture 1>, not that photo's background, floor or furniture.\n<Subject 2> (appears in [Shot 1]): fully_preserved - keep the robot's look exactly as in <Picture 2>. Take only the look from <Picture 2>, not that photo's background, floor or furniture.\n<Subject 3> (the setting, in every shot): partially_preserved - keep the place as in <Picture 3>.",
+      "shot": "The target video is photorealistic, cinematic, warm.\n[Shot 1] At 00:00.000, A medium shot shows <Subject 1> and <Subject 2> sitting together at the wooden table in <Subject 3>, both looking satisfied after eating a stack of pancakes.",
+      "sound": ""
+     },
+     "refs": ["biscuit.png", "pip.png", "cabin_kitchen.png"]
+    }
+   ]
+  }
+ }
+}
