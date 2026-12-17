@@ -36,10 +36,32 @@ class Writers(Sandbox):
         self.assertEqual(director.writer("check"), director.LM_MODEL)
 
     def test_the_page_is_offered_only_installed_models(self):
-        self.assertEqual([m["id"] for m in director.writers_view(installed=set())["models"]], [director.LM_MODEL])
-        both = director.writers_view(installed={QWEN})
+        self.assertEqual([m["id"] for m in director.writers_view(installed=[])["models"]], [director.LM_MODEL])
+        both = director.writers_view(installed=[{"id": QWEN, "type": "vlm"}])
         self.assertEqual([m["id"] for m in both["models"]], [director.LM_MODEL, QWEN])
         self.assertEqual(set(both["set"]), set(director.WRITER_OPS))
+
+    def test_any_installed_model_that_reads_pictures_can_be_a_writer(self):
+        mine = "someone/my-own-vision-model"
+        have = [{"id": mine, "type": "vlm", "quantization": "Q4_K_M"}, {"id": "text/only", "type": "llm"},
+                {"id": "an/embedder", "type": "embeddings"}]
+        seen = {m["id"]: m for m in director.writers_view(installed=have)["models"]}
+        self.assertEqual(list(seen), [director.LM_MODEL, mine])          # no text-only model: writers study pictures
+        self.assertEqual(seen[mine]["name"], "my-own-vision-model")
+        self.assertIn("Q4_K_M", seen[mine]["note"])
+        with mock.patch.dict(director._installed, {"at": 9e12, "models": have}):
+            director.set_writers({"write": mine})
+            self.assertEqual(director.writer("write"), mine)
+            with self.assertRaises(ValueError):
+                director.set_writers({"write": "text/only"})
+        with mock.patch.dict(director._installed, {"at": 9e12, "models": []}):   # removed from LM Studio since
+            self.assertEqual(director.writer("write"), director.LM_MODEL)
+
+    def test_lm_studio_not_answering_keeps_the_last_list(self):
+        have = [{"id": "someone/my-own-vision-model", "type": "vlm"}]
+        with mock.patch.dict(director._installed, {"at": 0.0, "models": have}), \
+                mock.patch.object(director, "lm_models", lambda: None):
+            self.assertEqual(director.lm_installed(), have)
 
 
 class Soundtrack(Sandbox):

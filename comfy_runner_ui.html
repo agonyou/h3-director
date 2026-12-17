@@ -2091,8 +2091,9 @@ function drawPc() {
   $('#pcWriters').innerHTML = !w ? '<span class="dim small">The runner is not answering.</span>' : Object.entries(w.ops).map(([op, label]) =>
     `<label for="pcw_${op}">${esc(label)}</label><select id="pcw_${op}" data-writer="${op}" ${w.can_set ? '' : 'disabled'} style="height:36px">${
       w.models.map(m => `<option value="${esc(m.id)}" ${w.set[op] === m.id ? 'selected' : ''}>${esc(m.name)} · ${esc(m.note)}</option>`).join('')}</select>`).join('');
-  $('#pcWriterMsg').innerHTML = !w ? '' : w.models.length < 2 ? '<span class="dim">Only one writer model is installed in LM Studio.</span>'
-    : !w.can_set ? '<span class="dim">Only someone at the PC can change these.</span>' : '';
+  $('#pcWriterMsg').innerHTML = !w ? '' : w.models.length < 2 ? '<span class="dim">Only one writer model is installed in LM Studio. Any model with vision that you download there appears here.</span>'
+    : !w.can_set ? '<span class="dim">Only someone at the PC can change these.</span>'
+    : '<span class="dim">Any model with vision that you download in LM Studio appears here.</span>';
   $$('[data-writer]').forEach(s => s.onchange = async () => {
     try { const r = await api('/api/director/settings', { writers:{ [s.dataset.writer]:s.value } }); GPU.writers = { ...GPU.writers, ...r.writers };
           $('#pcWriterMsg').innerHTML = '<span style="color:var(--ok)">Saved. It applies from the next job.</span>'; }

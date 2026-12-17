@@ -1093,31 +1093,51 @@ WRITER_OPS = {"plan": "Planning a film", "write": "Writing a clip or still promp
               "check": "Checking results and writing fixes"}
 
 
+_installed = {"at": 0.0, "models": []}
+
+
+def lm_installed():
+    """What LM Studio has installed, asked at most twice a minute. While it is not answering, the last answer stands."""
+    if time.time() - _installed["at"] > 30:
+        found = lm_models()
+        _installed.update(at=time.time(), **({} if found is None else {"models": found}))
+    return _installed["models"]
+
+
+def writer_models(installed=None):
+    """{id: {name, note}}: Gemma, then every model LM Studio has that can read pictures (its type "vlm"), since every
+    writer studies the references first. A model downloaded in LM Studio shows up here with no change to this file."""
+    out = {LM_MODEL: WRITERS[LM_MODEL]}
+    for m in (lm_installed() if installed is None else installed):
+        i = m.get("id")
+        if i and i not in out and m.get("type") == "vlm":
+            out[i] = WRITERS.get(i) or {"name": i.split("/")[-1],
+                                        "note": " · ".join(x for x in (m.get("quantization"), "not timed here") if x)}
+    return out
+
+
+def is_writer(model):
+    return model in WRITERS or model in writer_models()
+
+
 def writer(op):
-    """The model for one kind of work (a key of WRITER_OPS); Gemma unless the settings name another known one."""
+    """The model for one kind of work (a key of WRITER_OPS); Gemma unless the settings name another usable one."""
     m = (settings().get("writers") or {}).get(op)
-    return m if m in WRITERS else LM_MODEL
+    return m if m and is_writer(m) else LM_MODEL
 
 
 def set_writers(choice):
     """choice: {op: model id}. Unknown operations and models are refused."""
     for op, m in choice.items():
-        if op not in WRITER_OPS or m not in WRITERS:
+        if op not in WRITER_OPS or not is_writer(m):
             raise ValueError(f"Unknown writer setting: {op} = {m}")
     return set_setting("writers", {**(settings().get("writers") or {}), **choice})["writers"]
 
 
-_installed = {"at": 0.0, "ids": set()}
-
-
 def writers_view(installed=None):
     """For the page: the operations, the models that are installed, and what each operation uses now."""
-    if installed is None:                             # asked of LM Studio at most twice a minute
-        if time.time() - _installed["at"] > 30:
-            _installed.update(at=time.time(), ids={m.get("id") for m in lm_models() or []})
-        installed = _installed["ids"]
     return {"ops": WRITER_OPS, "set": {op: writer(op) for op in WRITER_OPS},
-            "models": [{"id": k, **v} for k, v in WRITERS.items() if k == LM_MODEL or k in installed]}
+            "models": [{"id": k, **v} for k, v in writer_models(installed).items()]}
 
 
 def accelerate(g):

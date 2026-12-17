@@ -1768,7 +1768,7 @@ def _run_lm_job(comfy, job):
     import director
     try:
         p = job["payload"]
-        if p.get("model") not in director.WRITERS:   # the page may ask for one writer for this job; else the PC's choice
+        if not director.is_writer(p.get("model")):   # the page may ask for one writer for this job; else the PC's choice
             p = {**p, "model": None}
         refs = abs_refs(p.get("refs", []))
         style = styles.pick(p.get("style"), p.get("genre"), p.get("strength", "full"))
