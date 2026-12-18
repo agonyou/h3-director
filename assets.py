@@ -53,6 +53,13 @@ def _save(data):
         _cache.update(mtime=None, path=None, data={})
 
 
+def _by(cur, owner):
+    """Whose file an entry is. Set once: "by" decides who may open the file, so describing someone else's picture
+    (in a draft, or at the PC) must never hand it over. "drafts" marks an entry read from old drafts: nobody's yet."""
+    have = cur.get("by") or ""
+    return have if have and have != "drafts" else (owner or have)
+
+
 def remember(refs, owner="", overwrite=True):
     """Store what these references say about their files. overwrite=False only fills fields the library lacks
     (used when reading old drafts and runs, so newer knowledge is not replaced by older)."""
@@ -74,7 +81,7 @@ def remember(refs, owner="", overwrite=True):
             if r.get("kind"):
                 new["kind"] = r["kind"]
             if new != cur:
-                new.update(updated=time.strftime("%Y-%m-%d %H:%M:%S"), by=owner or cur.get("by", ""))
+                new.update(updated=time.strftime("%Y-%m-%d %H:%M:%S"), by=_by(cur, owner))
                 data[k] = new
                 changed += 1
         if changed:
@@ -94,7 +101,7 @@ def update(path, owner="", **vals):
                 new.pop(f, None)
             else:
                 new[f] = v
-        new.update(updated=time.strftime("%Y-%m-%d %H:%M:%S"), by=owner or new.get("by", ""))
+        new.update(updated=time.strftime("%Y-%m-%d %H:%M:%S"), by=_by(new, owner))
         data[k] = new
         _save(data)
     return new

@@ -27,19 +27,74 @@ _shared = {}                 # who -> (time, upload keys, run ids)
 
 
 # ---------------------------------------------------------------- what is shared with a person
-def _found(files):
-    """The uploads (as library keys) and run ids named anywhere in these JSON files."""
+def names_in(text):
+    """The uploads (as library keys) and run ids named anywhere in this JSON text."""
+    ups, runs = set(), set()
+    for m in re.finditer(r'(uploads|runs)/([^"/]+)(?:/[^"]*)?', text.replace("\\\\", "/").replace("\\/", "/"), re.I):
+        if m.group(1).lower() == "runs":
+            runs.add(m.group(2))
+        else:
+            ups.add("uploads/" + m.group(2).lower())
+    return ups, runs
+
+
+def _seen_file(who):
+    return cr().DRAFTS / "people" / re.sub(r"[^\w-]+", "_", cr().name_key(who)) / "seen.json"
+
+
+def _draft_names(current):
+    """What a person's open draft shares with them (and, once complete, with the reviewers): the names the server
+    wrote beside it in seen.json when the draft was saved. A draft from before that file existed: every name in it."""
+    try:
+        seen = json.loads((current.parent / "seen.json").read_text(encoding="utf8"))
+        return set(seen.get("uploads") or []), set(seen.get("runs") or [])
+    except (OSError, ValueError, AttributeError):
+        pass
+    try:
+        return names_in(current.read_text(encoding="utf8"))
+    except OSError:
+        return set(), set()
+
+
+def draft_saved(draft, who):
+    """Call BEFORE a person's draft is saved. A draft shares what it names with its owner, so a name only counts if
+    they could already see that file or run, or the draft they had saved shared it already. Without this, typing
+    someone else's upload into your own draft would open it. Returns what to hand to keep_seen() after the save."""
+    c = cr()
+    if not c.name_key(who):
+        return None
+    had_u, had_r = _draft_names(c.DRAFTS / "people" / re.sub(r"[^\w-]+", "_", c.name_key(who)) / "current.json")
+    ups, runs = names_in(json.dumps(draft))
+    return {"uploads": sorted(u for u in ups if u in had_u or can_see(c.UPLOADS / u.split("/", 1)[1], who)),
+            "runs": sorted(r for r in runs if r in had_r or can_see_run(r, who))}
+
+
+def keep_seen(seen, who):
+    if seen is None:
+        return
+    f = _seen_file(who)
+    with _lock:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        tmp = f.with_suffix(".tmp")
+        tmp.write_text(json.dumps(seen), encoding="utf8")
+        tmp.replace(f)
+    _shared.pop(cr().name_key(who), None)
+
+
+def _found(files, drafts=()):
+    """The uploads (as library keys) and run ids named anywhere in these JSON files, and shared by these drafts."""
     ups, runs = set(), set()
     for f in files:
         try:
-            text = f.read_text(encoding="utf8").replace("\\\\", "/").replace("\\/", "/")
+            u, r = names_in(f.read_text(encoding="utf8"))
         except OSError:
             continue
-        for m in re.finditer(r'(uploads|runs)/([^"/]+)(?:/[^"]*)?', text, re.I):
-            if m.group(1).lower() == "runs":
-                runs.add(m.group(2))
-            else:
-                ups.add("uploads/" + m.group(2).lower())
+        ups |= u
+        runs |= r
+    for f in drafts:
+        u, r = _draft_names(f)
+        ups |= u
+        runs |= r
     return ups, runs
 
 
@@ -53,18 +108,19 @@ def shared(who):
         return hit[1], hit[2]
     files = list(c.published_dir().glob("*.json")) if c.published_dir().exists() else []
     people = c.DRAFTS / "people"
+    drafts = []
     if who:
         mine = people / re.sub(r"[^\w-]+", "_", who) / "current.json"
         if mine.is_file():
-            files.append(mine)
+            drafts.append(mine)
     if c.is_reviewer(who) and people.exists():
         for f in people.glob("*/current.json"):
             try:
                 if json.loads(f.read_text(encoding="utf8")).get("status") == "complete":
-                    files.append(f)
+                    drafts.append(f)
             except (OSError, ValueError):
                 pass
-    ups, runs = _found(files)
+    ups, runs = _found(files, drafts)
     _shared[who] = (time.time(), ups, runs)
     return ups, runs
 
@@ -133,6 +189,27 @@ def can_see(path, who):
     if "uploads/" + rel.parts[-1].lower() in shared(who)[0]:
         return True
     return not owner and c.is_reviewer(who)
+
+
+def may_change(path, who, at_pc=False):
+    """May `who` rename, relabel, regroup or delete this file? Seeing it is not enough (everyone sees a published
+    picture): its owner may, a reviewer may for one nobody owns, and so may anyone at the PC."""
+    if at_pc:
+        return True
+    c = cr()
+    who = c.name_key(who)
+    p = pathlib.Path(str(path))
+    p = (p if p.is_absolute() else c.ROOT / p).resolve()
+    try:
+        parts = p.relative_to(c.RUNS.resolve()).parts
+        owner = run_owner(parts[2] if parts and parts[0] == "_trash" and len(parts) > 2 else parts[0]) if parts else ""
+    except ValueError:
+        if not p.is_relative_to(c.UPLOADS.resolve()):
+            return False
+        owner = upload_owner(p)
+    if owner:
+        return bool(who) and owner == who
+    return c.is_reviewer(who)
 
 
 # ---------------------------------------------------------------- a passcode for a name

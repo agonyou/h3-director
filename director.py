@@ -57,13 +57,81 @@ def safe_name(name):
 
 
 # ---------------------------------------------------------------- links
-def fetch_url(url, max_mb=300):
-    """Download a direct link to a picture, video or sound into uploads/. Returns the saved path."""
+def _public_link(url):
+    """Refuse a link that is not on the public internet: this PC, the home network, link-local. Otherwise a visitor
+    could have the Director fetch from services only this PC can reach (ComfyUI, LM Studio, a router)."""
+    import ipaddress
+    import socket
+    u = urllib.parse.urlparse(url.strip())
+    if u.scheme not in ("http", "https") or not u.hostname:
+        raise ValueError("Only http(s) links to a picture, video or sound file")
+    try:
+        found = {a[4][0] for a in socket.getaddrinfo(u.hostname, u.port or (443 if u.scheme == "https" else 80))}
+    except OSError:
+        raise ValueError("That link's site could not be found")
+    if not found or not all(ipaddress.ip_address(a.split("%")[0]).is_global for a in found):
+        raise ValueError("That link points inside this network, not at the internet. Upload the file instead.")
+
+
+def _public_connection(address, *args, **kwargs):
+    """Connect, then refuse unless the address really connected to is on the public internet. The name was looked up
+    once for _public_link and is looked up again here: a site can answer the two differently (DNS rebinding), so
+    only this check, made before anything is sent, counts."""
+    import ipaddress
+    import socket
+    sock = socket.create_connection(address, *args, **kwargs)
+    try:
+        ip = ipaddress.ip_address(sock.getpeername()[0].split("%")[0])
+        ip = getattr(ip, "ipv4_mapped", None) or ip
+        if not ip.is_global:
+            raise ValueError("That link points inside this network, not at the internet. Upload the file instead.")
+    except Exception:
+        sock.close()
+        raise
+    return sock
+
+
+def _public_handlers():
+    import http.client
+
+    class Http(http.client.HTTPConnection):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            self._create_connection = _public_connection
+
+    class Https(http.client.HTTPSConnection):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            self._create_connection = _public_connection
+
+    class HttpHandler(urllib.request.HTTPHandler):
+        def http_open(self, req):
+            return self.do_open(Http, req)
+
+    class HttpsHandler(urllib.request.HTTPSHandler):
+        def https_open(self, req):
+            return self.do_open(Https, req, context=getattr(self, "_context", None))
+
+    return [HttpHandler, HttpsHandler, _PublicOnly, urllib.request.ProxyHandler({})]   # and never through a proxy
+
+
+class _PublicOnly(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _public_link(newurl)                             # a public link must not hand over to a private address
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def fetch_url(url, max_mb=300, local_ok=False):
+    """Download a direct link to a picture, video or sound into uploads/. Returns the saved path.
+    local_ok: also from this PC and the home network (someone at the PC may; a visitor may not)."""
     u = urllib.parse.urlparse(url.strip())
     if u.scheme not in ("http", "https") or not u.netloc:
         raise ValueError("Only http(s) links to a picture, video or sound file")
+    opener = urllib.request.build_opener() if local_ok else urllib.request.build_opener(*_public_handlers())
+    if not local_ok:
+        _public_link(url)
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (local video director)"})
-    with urllib.request.urlopen(req, timeout=60) as r:
+    with opener.open(req, timeout=60) as r:
         ctype = (r.headers.get("Content-Type") or "").split(";")[0].strip()
         name = safe_name(pathlib.Path(u.path).name or "download")
         if not kind_of(name):

@@ -128,6 +128,18 @@ def load_graph(path):
     return d
 
 
+def workflow_pictures():
+    """The pictures the saved workflows start with, as ComfyUI names them: all /api/view may show."""
+    out = set()
+    for d in WF_DIRS:
+        for f in d.glob("*.json") if d.exists() else []:
+            try:
+                out |= {str(x["value"]).replace("\\", "/") for x in fields(load_graph(f)) if x["kind"] == "image"}
+            except Exception:
+                pass
+    return out
+
+
 def list_workflows():
     seen, out = set(), []
     for d in WF_DIRS:
@@ -645,6 +657,8 @@ def keep_upload(body, name, who):
     """Put a file in uploads/ as this person's: (where it is, whether it was already there). The same bytes again
     reuse the file, unless it is someone else's: then this person gets their own copy."""
     import director
+    if not director.kind_of(name):                   # anything else (a web page, a script) is never kept or served
+        raise ValueError("Only pictures, videos and sounds can be uploaded here.")
     dst = same_upload(body)
     if dst is not None and not privacy.can_see(dst, who):
         dst = None
@@ -979,6 +993,13 @@ def fixable(c):
     return c.get("status") in OPEN_FINDING and c.get("fix") != "pipeline"
 
 
+def fix_takes(c, pf, join=False):
+    """Does the fix round take this finding on? A clip gets one automatic round; after it (round 2) only what the
+    owner decided themself: a finding they agreed with or called wrong, or a note of theirs. A continuity finding
+    (join) is found anew in every version, so it has had no round yet. The page offers the button by the same rule."""
+    return fixable(c) and (join or pf.get("round") != 2 or c.get("kind") == "human" or c.get("status") in ("agreed", "wrong"))
+
+
 def film_fidelity(rec):
     """A film's fidelity from its clips' reviews and rules, its continuity checks and its own rules (the join): verdict
     per clip and overall."""
@@ -1205,18 +1226,18 @@ def run_autofix(comfy, payload, owner="", job=None):
         cont = (rec.get("fidelity") or {}).get("continuity") or {}
         for k, pid in enumerate(rec["parts"], 1):
             pf = read_run(pid).get("fidelity") or {}
-            items = [c for c in pf.get("checks", []) + pf.get("owner", []) + pf.get("rules", []) + cont.get(str(k), [])
-                     if fixable(c) and (pf.get("round") != 2 or c.get("kind") == "human")]   # a note of yours is always fixed
+            items = [c for c in pf.get("checks", []) + pf.get("owner", []) + pf.get("rules", []) if fix_takes(c, pf)] \
+                + [c for c in cont.get(str(k), []) if fix_takes(c, pf, join=True)]
             if items:
                 targets[k] = items
     else:
         pf = rec.get("fidelity") or {}
-        items = [c for c in pf.get("checks", []) + pf.get("owner", []) + pf.get("rules", [])
-                 if fixable(c) and (pf.get("round") != 2 or c.get("kind") == "human")]
+        items = [c for c in pf.get("checks", []) + pf.get("owner", []) + pf.get("rules", []) if fix_takes(c, pf)]
         if items:
             targets[0] = items
     if not targets:
-        raise ValueError("Nothing to fix: no open findings on clips that have not had their fix round yet"
+        raise ValueError("Nothing to fix here. A finding that is still wrong after its fix is yours to decide: "
+                         "press “Try the fix again” on it, accept it, or add a note of your own"
                          + (" (what is left is an app problem a new prompt can't fix)" if any(
                              c.get("fix") == "pipeline" and c.get("status") in OPEN_FINDING for c in fidelity_items(rec)) else ""))
     reseed = any(c.get("fix") == "render" for items in targets.values() for c in items)   # black or silent: a new seed
@@ -2224,6 +2245,41 @@ autocomplete="current-password" autofocus required><button>Log in</button>{MSG}<
                 raise ValueError("That is not yours to open")
             return rid
 
+        def see_paths(self, data):
+            """Every file the page names in a request that renders, writes or looks at pictures must be one this
+            person may open: anything in the request that reads as a path (uploads/..., runs/..., or a full path) is
+            checked, wherever it sits. Without this a request could name someone else's picture, or any file on
+            the PC, and have it rendered or described."""
+            me = self.who()
+
+            def is_file(v):
+                try:
+                    return (ROOT / v).exists()
+                except (OSError, ValueError):
+                    return False
+
+            def walk(v, named=False):
+                if isinstance(v, dict):
+                    for k, x in v.items():                   # a "path", "base" or "donor" is a file whatever it looks like
+                        walk(x, named or k in ("path", "base", "donor", "steps"))
+                elif isinstance(v, list):
+                    for x in v:
+                        walk(x, named)
+                elif isinstance(v, str) and v and (named or len(v) < 600 and "\n" not in v):
+                    s = v.replace("\\", "/")
+                    if not (named or re.match(r"(?i)(uploads|runs)/", s)   # words may start with "/" or "C:"; a path
+                            or (pathlib.PurePath(v).is_absolute() or s.startswith(("/", "../", "./")))  # is on the PC
+                            and (re.search(r"\.\w{2,5}$", s) or is_file(v))):                           # or ends in .ext
+                        return
+                    p = (ROOT / v).resolve()
+                    inside = any(p.is_relative_to(d.resolve()) for d in (RUNS, UPLOADS))
+                    if inside:
+                        p = live_path(p).resolve()
+                    if not inside or not privacy.can_see(p, me):
+                        raise ValueError("One of the files named there is not yours to use, or is gone. Choose it again.")
+            walk(data)
+            return data
+
         def authed(self):
             if not self.remote():
                 return True
@@ -2279,6 +2335,9 @@ autocomplete="current-password" autofocus required><button>Log in</button>{MSG}<
 
         def send_file(self, p, download=False):
             ctype = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
+            if not (ctype.split("/")[0] in ("image", "video", "audio") and "svg" not in ctype
+                    or ctype in ("application/json", "application/zip", "text/plain")):
+                ctype, download = "application/octet-stream", True   # never a page or a script from this address
             size = p.stat().st_size
             disp = ""
             if download:
@@ -2294,6 +2353,8 @@ autocomplete="current-password" autofocus required><button>Log in</button>{MSG}<
             else:
                 self.send_response(200)
             self.send_header("Content-Type", ctype)
+            self.send_header("X-Content-Type-Options", "nosniff")        # the type above, whatever the bytes look like
+            self.send_header("Content-Security-Policy", "sandbox")       # opened on its own, a file runs no script
             if disp:
                 self.send_header("Content-Disposition", disp)
             self.send_header("Accept-Ranges", "bytes")
@@ -2361,9 +2422,11 @@ autocomplete="current-password" autofocus required><button>Log in</button>{MSG}<
                                            "step_pics": refstudio.STEP_PICS})
                 if u.path == "/api/refs/sheet":           # one picture of everything a run made
                     return self.send_file(refstudio.sheet(self.see_run(q["id"])), download=q.get("dl") == "1")
-                if u.path == "/api/refs/uses":
-                    ok = q.get("root") and privacy.can_see(ROOT / q["root"], self.who())
-                    return self.send(200, {"uses": refstudio.uses(q["root"]) if ok else []})
+                if u.path == "/api/refs/uses":          # only the runs this person may open, not everyone's
+                    me = self.who()
+                    ok = q.get("root") and privacy.can_see(ROOT / q["root"], me)
+                    return self.send(200, {"uses": [x for x in refstudio.uses(q["root"])
+                                                    if privacy.can_see_run(x["id"], me)] if ok else []})
                 if u.path == "/api/people":
                     names = people_names()
                     return self.send(200, {"people": names, "you": self.who(), "locked": privacy.locked_names(names),
@@ -2438,9 +2501,11 @@ autocomplete="current-password" autofocus required><button>Log in</button>{MSG}<
                             or not privacy.can_see(p, self.who())):       # someone else's: as if it were not there
                         return self.send(404, {"error": "not found"})
                     return self.send_file(p, download=q.get("dl") == "1")
-                if u.path == "/api/view":                # a picture already in ComfyUI's input folder
-                    qs = urllib.parse.urlencode({"filename": q.get("filename", ""), "type": "input",
-                                                 "subfolder": q.get("subfolder", "")})
+                if u.path == "/api/view":                # the picture a saved workflow starts with (ComfyUI's input folder)
+                    name, sub = q.get("filename", ""), q.get("subfolder", "")
+                    if (f"{sub}/{name}" if sub else name) not in workflow_pictures():
+                        return self.send(404, {"error": "not found"})   # not everyone's uploads and renders by name
+                    qs = urllib.parse.urlencode({"filename": name, "type": "input", "subfolder": sub})
                     return self.send(200, comfy.req(f"/view?{qs}"), "image/png")
                 return self.send(404, {"error": "not found"})
             except Exception as e:
@@ -2492,7 +2557,9 @@ autocomplete="current-password" autofocus required><button>Log in</button>{MSG}<
                     note(f"example  {got['title']}  for {self.who()}")
                     return self.send(200, got)
                 if u.path == "/api/director/link":
-                    dst = director.fetch_url(data["url"])
+                    dst = director.fetch_url(data["url"], local_ok=not self.remote())
+                    if refstudio.assets.key(dst) not in refstudio.assets.load():      # this person's, like an upload
+                        refstudio.assets.update(dst, owner=self.who(), kind=director.kind_of(dst))
                     return self.send(200, {"path": str(dst.relative_to(ROOT)).replace("\\", "/"),
                                            "kind": director.kind_of(dst), "name": dst.name.split("_", 2)[-1]})
                 if u.path == "/api/director/pick":          # one clip's references, from the labels (no language model)
@@ -2500,6 +2567,10 @@ autocomplete="current-password" autofocus required><button>Log in</button>{MSG}<
                     lib = director.tag_refs(abs_refs(page), limit=False)
                     keys = [director.path_key(x) for x in director.pick_refs(lib, data.get("clip") or {}, data.get("shared"))]
                     return self.send(200, {"refs": [r["path"] for r in page if director.path_key(abs_refs([r])[0]["path"]) in keys]})
+                if u.path in ("/api/director/still", "/api/director/write", "/api/director/plan", "/api/director/still/write",
+                              "/api/director/label", "/api/director/film", "/api/director/render", "/api/director/retake",
+                              "/api/director/film/redo", "/api/refs/make"):
+                    self.see_paths(data)                     # only this person's own pictures, videos and sounds
                 if u.path == "/api/director/still":         # Qwen-Image 2.1 stills, through the shared queue
                     if data.get("preview"):                  # only the prompt it would use, for the page to show
                         prompt, used = still_source(data)
@@ -2518,7 +2589,7 @@ autocomplete="current-password" autofocus required><button>Log in</button>{MSG}<
                     jid = add_lm_job(kind, data, self.who())        # waits its turn; the page polls /api/job
                     return self.send(200, job_view(jid))
                 if u.path == "/api/director/fix":          # a fixed prompt (here or for another tool), via the queue
-                    src = source_of(data["id"], data.get("clip") or None)
+                    src = source_of(self.see_run(data["id"]), data.get("clip") or None)
                     target = "h3" if data.get("target") == "h3" else "other"
                     payload = {"target": target, "sections": src["sections"], "refs": src["refs"], "notes": data.get("notes", ""),
                                "title": src["title"],
@@ -2528,7 +2599,9 @@ autocomplete="current-password" autofocus required><button>Log in</button>{MSG}<
                     return self.send(200, job_view(add_lm_job("fix", payload, self.who())))
                 if u.path == "/api/director/film/redo":     # one clip again -> a new version of the film
                     runs = load_runs(400)
-                    base = newest_version(data["film"], runs)   # on top of every fix since, so fixes add up
+                    me = self.who()                          # on top of every fix since, of the versions this person may open
+                    base = self.see_run(newest_version(self.see_run(data["film"]),
+                                                       [r for r in runs if privacy.can_see_run(r["id"], me)]))
                     if iterate.running_on(base, runs):
                         return self.send(409, {"error": "This film is iterating: stop it first, or let it finish."})
                     f = redo_film_clip(comfy, base, data["clip"], data.get("sections", {}), cache, self.who(),
@@ -2538,7 +2611,7 @@ autocomplete="current-password" autofocus required><button>Log in</button>{MSG}<
                                            "remade_after": f.get("remade_after") or [],
                                            "built_on": on.get("workflow") if base != data["film"] else None})
                 if u.path == "/api/director/retake":        # a single take again with changed sections
-                    rec = read_run(data["id"])
+                    rec = read_run(self.see_run(data["id"]))
                     d = {**rec["director"], "takes": 1,
                          "sections": {**rec["director"].get("sections", {}), **data.get("sections", {})},
                          "seed": "random" if data.get("new_seed") else rec["values"].get("seed"),
@@ -2572,7 +2645,10 @@ autocomplete="current-password" autofocus required><button>Log in</button>{MSG}<
                         status = data["status"]
                         if status not in ("agreed", "dismissed", "ok", "wrong", "open", "ask"):
                             return self.send(400, {"error": "unknown status"})
-                        target = read_run(data.get("run") or rec["id"])
+                        part = data.get("run") or rec["id"]      # the run itself, or one clip of this film: no other run
+                        if part != rec["id"] and part not in (rec.get("parts") or []):
+                            return self.send(403, {"error": "That clip is not part of this film."})
+                        target = read_run(part)
                         f = target.get("fidelity") or {}
                         lists = [f.get("checks", []), f.get("owner", []), f.get("rules", []), f.get("film_rules", [])] \
                             + list((f.get("continuity") or {}).values())
@@ -2617,10 +2693,14 @@ autocomplete="current-password" autofocus required><button>Log in</button>{MSG}<
                         j.update(status="cancelled", finished=time.time())
                     return self.send(200, {"ok": True})
                 if u.path == "/api/director/draft":
-                    updated = draft_put(data["draft"], data.get("why", ""), self.who(), fresh=bool(data.get("fresh")))
-                    try:                                  # what the draft says about its files goes to the library too
+                    me, at_pc = self.who(), not self.remote()
+                    if not data.get("why"):               # what the draft may share with its owner, before it is saved
+                        privacy.keep_seen(privacy.draft_saved(data["draft"], me), me)
+                    updated = draft_put(data["draft"], data.get("why", ""), me, fresh=bool(data.get("fresh")))
+                    try:                                  # what the draft says about its own files goes to the library too
                         import assets
-                        assets.remember((data["draft"] or {}).get("refs") or [], self.who())
+                        assets.remember([r for r in (data["draft"] or {}).get("refs") or []
+                                         if r.get("path") and privacy.may_change(refstudio._abs(r["path"]), me, at_pc)], me)
                     except Exception as e:                # the draft is saved either way
                         print(f"asset library: {e}")
                     return self.send(200, {"updated": updated})
@@ -2684,9 +2764,11 @@ autocomplete="current-password" autofocus required><button>Log in</button>{MSG}<
                     if u.path == "/api/refs/make":
                         out = refstudio.make(comfy, data, cache, self.who())
                         return self.send(200, {**out, "queue": queue_view(self.who())} if out["runs"] else out)
-                    for p in [data.get("path"), data.get("into"), *(data.get("roots") or [])]:
-                        if p and not privacy.can_see(refstudio._abs(p), self.who()):
-                            raise ValueError("That picture is not yours")
+                    me, at_pc = self.who(), not self.remote()     # changing or deleting takes more than seeing it
+                    many = u.path == "/api/refs/forget_many"      # that one leaves out what is not yours, and says so
+                    for p in [data.get("path"), data.get("into"), *([] if many else data.get("roots") or [])]:
+                        if p and not privacy.may_change(refstudio._abs(p), me, at_pc):
+                            raise ValueError("That picture is not yours to change")
                     if u.path == "/api/refs/about":           # name, labels, a version's name
                         vals = {k: str(data[k])[:200] for k in ("role", "labels", "vname") if k in data}
                         if "group" in data:
@@ -2695,9 +2777,8 @@ autocomplete="current-password" autofocus required><button>Log in</button>{MSG}<
                     if u.path == "/api/refs/combine":
                         return self.send(200, refstudio.combine(data["into"], data.get("roots") or [], self.who()))
                     if u.path == "/api/refs/forget_many":     # whole references, picked in the list
-                        me = self.who()
                         return self.send(200, refstudio.forget_many(data.get("roots") or [], me,
-                                                                    lambda f: privacy.can_see(f, me)))
+                                                                    lambda f: privacy.may_change(f, me, at_pc)))
                     if u.path == "/api/refs/forget":
                         return self.send(200, refstudio.forget(data["path"], self.who()))
                     if u.path in ("/api/refs/keep", "/api/refs/restore"):

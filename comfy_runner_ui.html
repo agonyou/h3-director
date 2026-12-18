@@ -2426,8 +2426,9 @@ function fidBlock(r, parts, mayAct) {
   const items = fidItems(r, parts);
   const block = items.filter(c => BLOCK.includes(c.status)), ask = items.filter(c => c.status === 'ask');
   const passed = items.filter(c => c.verdict === 'yes' || ['ok', 'fixed', 'dismissed'].includes(c.status));
-  const fixable = items.filter(c => ['open', 'agreed', 'wrong'].includes(c.status) && (c.round !== 2 || c.kind === 'human') && c.fix !== 'pipeline');
-  const escalated = items.filter(c => c.status === 'escalated');
+  // the server's rule (fix_takes): after a clip's one automatic round, only what you decided yourself is fixed again
+  const fixable = items.filter(c => ['open', 'agreed', 'wrong'].includes(c.status) && c.fix !== 'pipeline'
+    && (c.round !== 2 || c.kind === 'human' || c.status !== 'open'));  const escalated = items.filter(c => c.status === 'escalated');
   const where = list => [...new Set(list.map(c => c.clip))].filter(Boolean);
   const badge = r.approved ? `<span class="badge approved">✓ Approved${r.approved.forced ? ` with ${r.approved.left} open` : ''}</span>`
     : block.length ? `<span class="badge flawed">⚠ ${block.length} finding${block.length > 1 ? 's' : ''}</span>`
@@ -2443,14 +2444,15 @@ function fidBlock(r, parts, mayAct) {
     let state = '', btns = '';
     if (c.status === 'open') btns = `<button ${key} data-fset="agreed">Agree</button><button ${key} data-fset="dismissed">Dismiss</button>`;
     else if (c.status === 'agreed' && c.kind === 'human') { state = 'The fix round or Iterate writes this into the clip’s new prompt.'; btns = `<button ${key} data-fset="dismissed">Remove</button>`; }
-    else if (c.status === 'agreed') { state = 'You agree: it will be fixed.'; btns = `<button ${key} data-fset="open">Undo</button>`; }
+    else if (c.status === 'agreed' && c.fix === 'pipeline') { state = 'You agree. A new prompt can’t fix this one: it is an app problem.'; btns = `<button ${key} data-fset="open">Undo</button>`; }
+    else if (c.status === 'agreed') { state = 'You agree: “Fix” below takes it on.'; btns = `<button ${key} data-fset="open">Undo</button>`; }
     else if (c.status === 'wrong') { state = `You said it's wrong${c.note ? `: “${esc(c.note)}”` : ''}. It will be fixed.`; btns = `<button ${key} data-fset="ask">Undo</button>`; }
     else if (c.status === 'dismissed') { state = 'Dismissed.'; btns = `<button ${key} data-fset="${c.kind === 'human' ? 'agreed' : c.verdict === 'no' ? 'open' : 'ask'}">Undo</button>`; }
     else if (c.status === 'ok' && c.liked) { state = 'Kept in every rewrite of this clip.'; btns = `<button ${key} data-fset="dismissed">Remove</button>`; }
     else if (c.status === 'ok') { state = 'You checked: fine.'; btns = `<button ${key} data-fset="ask">Undo</button>`; }
     else if (c.status === 'fixed') state = '✓ Fixed in this version (re-check).';
     else if (c.status === 'escalated') { state = c.owner_call ? esc(c.note) : 'Still wrong after a fix. Iterate tries other ways; or decide here.';
-      btns = `<button ${key} data-fset="dismissed">Accept it</button>${r.kind === 'film' ? `<button data-fix="${rid}" data-clip="${c.clip}">Fix by hand…</button>` : `<button data-fix="${rid}">Fix by hand…</button>`}`; }
+      btns = `<button ${key} data-fset="agreed" title="Puts it back into “Fix” below: one more fix round for this clip">Try the fix again</button><button ${key} data-fset="dismissed">Accept it</button>${r.kind === 'film' ? `<button data-fix="${rid}" data-clip="${c.clip}">Fix by hand…</button>` : `<button data-fix="${rid}">Fix by hand…</button>`}`; }
     else if (c.status === 'ask') { if (c.second_look) state = esc(c.note);
       btns = `<button ${key} data-fset="ok">${c.kind === 'ears' ? 'Sounds right' : 'Looks right'}</button><button ${key} data-fset="wrong">Wrong…</button>`; }
     return `<div class="finding ${esc(c.status)}">${pic}<div class="t"><div class="dim small">${esc(KIND[c.kind] || c.kind)}${at ? ' · ' + esc(at) : ''}</div>
@@ -2473,7 +2475,8 @@ function fidBlock(r, parts, mayAct) {
   return `<div class="fid">${iterBox(r, mayAct)}<div class="head">${badge}<span class="dim small">${esc(summary)}</span></div>
     ${r._newer ? `<div class="small dim" style="margin-top:6px">A newer version of this film is above; fixes build on that one.</div>` : ''}
     ${f.error ? `<div class="small dim" style="margin-top:6px">${esc(f.error)} — “Check again” retries.</div>` : ''}
-    ${escalated.length ? `<div class="small" style="margin-top:6px; color:#ffb3bc">${escalated.length} still wrong after a fix${iterating ? ': the next round is on it' : ': Iterate tries other ways, or decide each one below'}.</div>` : ''}
+    ${escalated.length ? `<div class="small" style="margin-top:6px; color:#ffb3bc">${escalated.length} still wrong after a fix${iterating ? ': the next round is on it' : ': decide each one below (try the fix again, accept it, or fix by hand), or let Iterate try other ways'}.</div>` : ''}
+    ${!fixable.length && !escalated.length && block.length && mayAct && !iterating ? `<div class="small dim" style="margin-top:6px">${block.every(c => c.fix === 'pipeline') ? 'What is left are app problems: a new prompt can’t fix them.' : 'Agree with a finding below to have it fixed again, or dismiss it.'}</div>` : ''}
     <details data-fopen="${rid}" ${isOpen}><summary>Fidelity report${f.round === 2 || r.recheck ? ' · re-check of the fixed version' : ''}${f.model ? ` · checked by ${esc(f.model.split('/').pop())}` : ''}</summary>
       ${block.length ? `<div class="clip">Findings</div>${group(block)}` : ''}
       ${ask.length ? `<div class="clip">For you to check (the frames can't tell)</div>${group(ask)}` : ''}

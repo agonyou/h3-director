@@ -62,6 +62,40 @@ class Notes(LoopBase):
         self.assertIn("the wrong person walks into the bar", self.notes[-1])
         self.assertNotIn(SAID, self.notes[-1])                     # the fixed one isn't sent again
 
+    def round_two(self):
+        """A one-clip film whose clip has had its fix round, with one finding of the monitor's still wrong."""
+        film = self.clean_film(clips=1)
+        cr.add_note(film["id"], 1, SAID, "Ann")
+        v2 = cr.read_run(self.fix(film["id"])["film"])
+        self.render(v2["id"])
+        self.monitor(v2["id"], answers(recheck="yes"))
+        part = cr.read_run(v2["parts"][0])
+        self.assertEqual(part["fidelity"]["round"], 2)
+        part["fidelity"]["checks"].append({"id": "c9", "kind": "action", "status": "escalated", "verdict": "no",
+                                           "want": "the dog jumps over the fence", "seen": "the dog sits"})
+        cr.save_run(part)
+        return v2, part
+
+    def test_after_its_round_a_finding_is_fixed_again_once_you_agree(self):
+        v2, part = self.round_two()
+        with self.assertRaisesRegex(ValueError, "Try the fix again"):        # still wrong: yours to decide, not automatic
+            self.fix(v2["id"])
+        part["fidelity"]["checks"][-1]["status"] = "agreed"                  # "Try the fix again" / "Agree" on the page
+        cr.save_run(part)
+        v3 = cr.read_run(self.fix(v2["id"])["film"])
+        self.assertEqual(v3["redone_clips"], [1])
+        self.assertIn("the dog jumps over the fence", self.notes[-1])
+
+    def test_a_continuity_finding_is_fixed_whatever_round_its_clip_is_in(self):
+        v2, part = self.round_two()
+        rec = cr.read_run(v2["id"])
+        rec["fidelity"]["continuity"] = {"1": [{"id": "k1", "kind": "continuity", "status": "open", "verdict": "no",
+                                                "want": "the same red coat as in the clip before", "seen": "a blue coat"}]}
+        cr.save_run(rec)
+        v3 = cr.read_run(self.fix(v2["id"])["film"])
+        self.assertEqual(v3["redone_clips"], [1])
+        self.assertIn("the same red coat", self.notes[-1])
+
     def test_checking_again_keeps_your_notes(self):
         film = self.clean_film(clips=1)
         cr.add_note(film["id"], 1, SAID, "Ann")
