@@ -59,6 +59,67 @@ class Privacy(unittest.TestCase):
         self.assertFalse(privacy.can_see(self.ann, "Boss"))          # the reviewer does not see into workspaces either
         self.assertFalse(privacy.can_see(self.tmp / "assets.json", "Ann"))
 
+    def saved_workflow(self):
+        """A saved workflow with a picture, a prompt and a seed, in a workflows/ folder of its own."""
+        d = self.tmp / "workflows"
+        d.mkdir()
+        g = {"1": {"class_type": "LoadImage", "inputs": {"image": "start.png"}},
+             "2": {"class_type": "CLIPTextEncode", "inputs": {"text": "a dog", "clip": ["3", 0]}},
+             "3": {"class_type": "Other", "inputs": {"path": "x", "seed": 5}}}
+        (d / "mine.json").write_text(json.dumps(g), encoding="utf8")
+        p = mock.patch.object(cr, "WF_DIRS", [d])
+        p.start()
+        self.addCleanup(p.stop)
+        return d / "mine.json"
+
+    def test_the_page_cannot_have_a_saved_workflow_read_files(self):
+        wf = self.saved_workflow()
+        secret = self.tmp / "drafts" / "secret.json"
+        secret.write_text("BOB'S IDEA", encoding="utf8")
+
+        class Comfy:
+            def upload(self, p):
+                return "up_" + pathlib.Path(p).name
+
+        # "@path" from the page stays the text it is: nothing is read
+        path, vals = cr.page_values("mine", {"2.text": "@" + str(secret)}, "Ann")
+        self.assertEqual(path, wf)
+        run = cr.start_run(Comfy(), path, vals, owner="Ann")[0]
+        self.assertEqual(run["values"]["2.text"], "@" + str(secret))
+        self.assertNotIn("BOB'S IDEA", (self.tmp / "runs" / run["id"] / "graph_api.json").read_text(encoding="utf8"))
+        # the command line still reads it
+        g = cr.load_graph(wf)
+        self.assertEqual(cr.apply_values(g, {"2.text": "@" + str(secret)}, Comfy(), {})["2.text"], "BOB'S IDEA")
+
+        # a picture field: what the workflow holds, or this person's own upload; nothing else
+        self.assertEqual(cr.page_values("mine", {"1.image": "start.png"}, "Ann")[1], {"1.image": "start.png"})
+        self.assertEqual(cr.page_values("mine", {"1.image": "uploads/ann.png"}, "Ann")[1],
+                         {"1.image": str(self.ann.resolve())})
+        for bad in ("uploads/bob.png", str(self.bob), "uploads/../drafts/secret.json", str(secret), "uploads/none.png", 7):
+            with self.assertRaises(ValueError, msg=bad):
+                cr.page_values("mine", {"1.image": bad}, "Ann")
+        with self.assertRaises(ValueError):                      # an input the page never shows
+            cr.page_values("mine", {"3.path": str(secret)}, "Ann")
+
+    def test_the_page_names_a_saved_workflow_not_a_file(self):
+        wf = self.saved_workflow()
+        other = self.run_of("r9", "Bob").parent / "graph_api.json"
+        other.write_text(wf.read_text(encoding="utf8"), encoding="utf8")
+        self.assertEqual(cr.find_workflow("mine", paths=False), wf)
+        self.assertEqual(cr.find_workflow(str(other)), other)                 # the command line may
+        for bad in (str(other), "../runs/r9/graph_api", "..", "", None, "sub/mine"):
+            with self.assertRaises(FileNotFoundError, msg=bad):
+                cr.find_workflow(bad, paths=False)
+
+    def test_errors_for_the_page_do_not_name_this_pcs_folder(self):
+        try:
+            (self.tmp / "runs" / "nope" / "run.json").read_text()
+        except OSError as e:
+            said = cr.tell(e)
+        self.assertNotIn(str(self.tmp), said)
+        self.assertNotIn(str(self.tmp).replace("\\", "\\\\"), said)
+        self.assertIn("nope", said)
+
     def test_runs_and_their_files(self):
         mine = self.run_of("r1", "Ann")
         theirs = self.run_of("r2", "Bob")

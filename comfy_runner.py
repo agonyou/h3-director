@@ -91,11 +91,24 @@ class Comfy:
             raise RuntimeError(f"ComfyUI rejected the workflow: {e.read().decode(errors='replace')[:1500]}")
 
 
+def tell(e):
+    """An error's text for the page, without this PC's folder in it (a file-not-found names the whole path)."""
+    s = str(e)
+    for root in (str(ROOT).replace("\\", "\\\\"), str(ROOT), ROOT.as_posix()):
+        for sep in ("\\\\", "\\", "/", ""):
+            s = s.replace(root + sep, "")
+    return s
+
+
 # ---------------------------------------------------------------- workflows
-def find_workflow(name):
-    p = pathlib.Path(name)
-    if p.exists():
+def find_workflow(name, paths=True):
+    """paths: also take a path to any file (the command line). The web page passes False: a saved workflow's name
+    only, or it could name any JSON file on this PC, another person's run included."""
+    p = pathlib.Path(str(name))
+    if paths and p.exists():
         return p
+    if not paths and (not name or p.name != str(name) or p.name in (".", "..")):
+        raise FileNotFoundError("No workflow of that name. Pick one from the list.")
     for d in WF_DIRS:
         for c in (d / name, d / f"{name}.json"):
             if c.exists():
@@ -192,8 +205,30 @@ def resolve(g, key):
     return hits
 
 
-def apply_values(g, values, comfy, cache):
-    """values: {NODE.INPUT: value}. Uploads local pictures/videos (once each) and fills the graph in place."""
+def page_values(wf_name, values, who):
+    """What the web page may put into a saved workflow: plain values, and for a picture or video field either what
+    the workflow already holds or a file this person uploaded. Returns (workflow path, values for start_run).
+    Without this the page could name any file on this PC and have it read or rendered."""
+    path = find_workflow(wf_name, paths=False)
+    kinds = {f["key"]: f for f in fields(load_graph(path))}
+    out = {}
+    for key, val in (values or {}).items():
+        f = kinds.get(key)
+        if f is None:                                # only what the page shows; not any input of any node
+            raise ValueError("That workflow has no such setting. Reload the page.")
+        if f["kind"] in ("image", "video") and val != f["value"]:
+            p = (ROOT / val).resolve() if isinstance(val, str) and val.startswith("uploads/") else None
+            if p is None or UPLOADS.resolve() not in p.parents or not p.is_file() or not privacy.can_see(p, who):
+                raise ValueError("That has to be a picture or video you uploaded. Choose it again.")
+            val = str(p)
+        out[key] = val
+    return path, out
+
+
+def apply_values(g, values, comfy, cache, at_files=True):
+    """values: {NODE.INPUT: value}. Uploads local pictures/videos (once each) and fills the graph in place.
+    at_files: a value "@path" stands for that file's text (the command line's --set prompt=@file.txt). Never for
+    values that came from the web page."""
     kinds = {f["key"]: f for f in fields(g)}
     used = {}
     for key, val in values.items():
@@ -202,7 +237,7 @@ def apply_values(g, values, comfy, cache):
             raise KeyError(f"No node {nid}")
         f = kinds.get(key, {"kind": "raw", "value": g[nid]["inputs"].get(inp)})
         kind, old = f["kind"], f["value"]
-        if isinstance(val, str) and val.startswith("@") and pathlib.Path(val[1:]).exists():
+        if at_files and isinstance(val, str) and val.startswith("@") and pathlib.Path(val[1:]).exists():
             val = pathlib.Path(val[1:]).read_text(encoding="utf-8-sig")   # -sig: drop a Windows BOM
         if kind in ("image", "video") and isinstance(val, str) and pathlib.Path(val).is_file():
             p = pathlib.Path(val).resolve()
@@ -242,7 +277,8 @@ def new_waiting_run(g, name, owner, **rec):
 
 def start_run(comfy, wf_name, values, count=1, cache=None, client_id="comfy_runner", owner=None):
     """Queue count runs of a workflow. Returns the run records (also saved under runs/).
-    With owner (the web page), the runs wait in the shared queue instead of going straight to ComfyUI."""
+    With owner (the web page), the runs wait in the shared queue instead of going straight to ComfyUI, and the
+    values are taken as they are: no "@file" text, and wf_name is a path page_values() already checked."""
     path = find_workflow(wf_name)
     base = load_graph(path)
     seeds = [f["key"] for f in fields(base) if f["kind"] == "seed"]
@@ -254,7 +290,7 @@ def start_run(comfy, wf_name, values, count=1, cache=None, client_id="comfy_runn
         if count > 1:
             for s in seeds:
                 vals[s] = "random"
-        used = apply_values(g, vals, comfy, cache)
+        used = apply_values(g, vals, comfy, cache, at_files=owner is None)
         if owner is not None:
             runs.append(new_waiting_run(g, path.stem, owner, values=used, raw_values=values))
             continue
@@ -2350,7 +2386,7 @@ autocomplete="current-password" autofocus required><button>Log in</button>{MSG}<
                 if u.path == "/api/package":
                     return self.send_file(make_package(self.see_run(q["id"])), download=True)
                 if u.path == "/api/fields":
-                    g = load_graph(find_workflow(q["wf"]))
+                    g = load_graph(find_workflow(q.get("wf"), paths=False))
                     return self.send(200, fields(g))
                 if u.path == "/api/runs":
                     try:
@@ -2411,7 +2447,7 @@ autocomplete="current-password" autofocus required><button>Log in</button>{MSG}<
                 if isinstance(e, (ConnectionError, TimeoutError)):       # the phone left mid-video: nobody to answer
                     self.close_connection = True
                     return
-                return self.send(400, {"error": str(e)})
+                return self.send(400, {"error": tell(e)})
 
         def do_POST(self):
             u = urllib.parse.urlparse(self.path)
@@ -2640,13 +2676,9 @@ autocomplete="current-password" autofocus required><button>Log in</button>{MSG}<
                     runs = start_director_run(comfy, data, cache, self.who())
                     return self.send(200, {"runs": [r["id"] for r in runs], "queue": queue_view(self.who())})
                 if u.path == "/api/run":
-                    vals = {}
-                    for k, v in data.get("values", {}).items():
-                        if isinstance(v, str) and v.startswith("uploads/"):
-                            v = str(ROOT / v)
-                        vals[k] = v
-                    runs = start_run(comfy, data["wf"], vals, max(1, min(int(data.get("count", 1)), 20)), cache,
-                                     owner=self.who())
+                    wf, vals = page_values(data.get("wf"), data.get("values"), self.who())
+                    runs = start_run(comfy, wf, vals, max(1, min(int(data.get("count", 1)), 20)), cache,
+                                     owner=self.who() or "")
                     return self.send(200, {"runs": [r["id"] for r in runs]})
                 if u.path.startswith("/api/refs/"):       # the Reference Studio (refstudio.py)
                     if u.path == "/api/refs/make":
@@ -2719,7 +2751,7 @@ autocomplete="current-password" autofocus required><button>Log in</button>{MSG}<
                     return self.send(200, {"ok": True})
                 return self.send(404, {"error": "not found"})
             except Exception as e:
-                return self.send(400, {"error": str(e)})
+                return self.send(400, {"error": tell(e)})
 
     try:                                                  # the asset library, from every draft and run so far
         import assets
